@@ -1351,7 +1351,7 @@ function renderDetail() {
           <img src="/thumb?id=${esc(ep.id)}" loading="lazy" alt=""
             class="absolute top-0 left-0 h-full w-full object-cover"
             onerror="this.removeAttribute('src')" /></div>
-        <span class="mx-2.5 flex-none ${ep.watched ? "text-emerald-400" : "text-violet-300"}">${ep.watched ? ICONS.check("h-4 w-4") : ICONS.play("h-4 w-4")}</span>
+        <span class="ep-ico mx-2.5 flex-none ${ep.watched ? "text-emerald-400" : "text-violet-300"}">${ep.watched ? ICONS.check("h-4 w-4") : ICONS.play("h-4 w-4")}</span>
         <span class="truncate">${esc(epLabel(ep))}</span>
       </button>
       <button class="dfoc epw ml-1.5 grid h-8 w-8 flex-none cursor-pointer place-items-center rounded-lg border border-white/10 outline-none transition focus:border-emerald-400 focus:ring-2 focus:ring-emerald-500/40 ${ep.watched ? "bg-emerald-500/20 text-emerald-400" : "bg-white/5 text-zinc-500"}"
@@ -2527,7 +2527,48 @@ async function maybePlayNextPart() {
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) maybePlayNextPart(); });
 
+// Play feedback lives ON the pressed control: the movie's "Watch" button or the episode row's
+// play icon turns into a spinner the moment it is pressed. One indicator at a time; restore()
+// puts the control back (player returned, error, confirm dialog, or the 8 s safety timer).
+const SPIN_SVG = (cls) => `<svg class="${cls} animate-spin" viewBox="0 0 24 24" fill="none">
+    <circle class="opacity-20" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+    <path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+  </svg>`;
+let playUi = null;
+function playBusyUi(id) {
+  if (playUi) return { ...playUi, fresh: false };
+  const row = app.querySelector(`.ep[data-id="${CSS.escape(id)}"]`);
+  const target = row ? row.querySelector(".ep-ico") : document.getElementById("detail-play");
+  if (!target) return { restore() {}, fresh: false };
+  const owner = row || target;
+  const saved = target.innerHTML;
+  owner.classList.add("pointer-events-none");
+  if (!row) target.classList.add("opacity-60");
+  target.innerHTML = row ? SPIN_SVG("h-4 w-4") : SPIN_SVG("mr-2 h-[1.2em] w-[1.2em]") + "Запускаю…";
+  const ui = {
+    restore() {
+      if (playUi === ui) playUi = null;
+      if (!target.isConnected) return;
+      target.innerHTML = saved;
+      owner.classList.remove("pointer-events-none");
+      if (!row) target.classList.remove("opacity-60");
+    },
+  };
+  playUi = ui;
+  // Back from the player: the control is normal again; the timer is a fallback if it never opened.
+  document.addEventListener("visibilitychange", function onVis() {
+    if (!document.hidden) { document.removeEventListener("visibilitychange", onVis); ui.restore(); }
+  });
+  setTimeout(ui.restore, 8000);
+  return { ...ui, fresh: true };
+}
+// Let the TV paint the spinner before heavy work: the weak CPU freezes while VLC starts.
+const nextPaint = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 80))));
+
 async function play(id) {
+  // Spinner first: the library reload below takes 2-3 s on the TV and looked like a dead press.
+  const ui = playBusyUi(id);
+  if (ui.fresh) await nextPaint();
   // Позиция могла обновиться секунду назад (вышли из плеера и сразу жмут «Смотреть»), а SSE
   // после возврата из VLC иногда молчит — берём свежие данные, а не кэш страницы.
   await reloadLibrary();
@@ -2535,6 +2576,7 @@ async function play(id) {
   // Секунду остановки VLC отдаёт при выходе, агент её запоминает — показываем прямо на кнопке.
   const pos = Number((it && it.position) || 0);
   if (it && (pos > 5000 || it.started) && !it.watched) {
+    ui.restore();
     return askConfirm("Фильм уже начат", () => startPlay(id, false),
       { yes: pos > 5000 ? `Продолжить с ${fmtDur(Math.round(pos / 1000))}` : "Продолжить",
         no: "Начать сначала", def: "yes", onNo: () => startPlay(id, true) });
@@ -2552,29 +2594,9 @@ async function startPlay(id, fromStart) {
   // Весь отклик — НА САМОЙ КНОПКЕ: вместо иконки плей крутится спиннер, текст «Запускаю…».
   // Никаких окошек поверх экрана: они жили дольше нужного (таймеры WebView замирают вместе
   // со страницей) и мозолили глаза по возвращении из плеера.
-  const playBtn = document.getElementById("detail-play");
-  let restore = () => {};
-  if (playBtn) {
-    const btnLabel = playBtn.innerHTML;
-    playBtn.classList.add("pointer-events-none", "opacity-60");
-    playBtn.innerHTML = `<svg class="mr-2 h-[1.2em] w-[1.2em] animate-spin" viewBox="0 0 24 24" fill="none">
-        <circle class="opacity-20" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
-        <path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
-      </svg>Запускаю…`;
-    restore = () => {
-      if (!playBtn.isConnected) return;
-      playBtn.innerHTML = btnLabel;
-      playBtn.classList.remove("pointer-events-none", "opacity-60");
-    };
-    // Вернулись из плеера — кнопка снова обычная; страховка таймером, если он не открылся.
-    document.addEventListener("visibilitychange", function onVis() {
-      if (!document.hidden) { document.removeEventListener("visibilitychange", onVis); restore(); }
-    });
-    setTimeout(restore, 8000);
-    // Дать телевизору ДОРИСОВАТЬ кнопку до запуска: старт VLC — тяжёлый, слабый процессор
-    // замирает, и без этой паузы «Запускаю…» так и не успевало появиться на экране.
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 80))));
-  }
+  const ui = playBusyUi(id);
+  const restore = ui.restore;
+  if (ui.fresh) await nextPaint();
   // В приложении плеер запускаем САМИ через мост: агент сидит в фоне, и с Android 12+
   // система рубит его `am start` как background activity launch. Агент в этом режиме только
   // отдаёт адрес потока. В браузере моста нет — там всё как раньше, запускает агент.
