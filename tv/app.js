@@ -1345,11 +1345,13 @@ function renderDetail() {
     : eps;
   const episodesHtml = shownEps.map((ep) => `
     <div class="flex items-center">
-      <button class="dfoc ep flex min-w-0 flex-1 cursor-pointer items-center rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-left text-[14px] outline-none backdrop-blur transition focus:border-violet-400 focus:bg-violet-500/15 focus:ring-2 focus:ring-violet-500/40 ${ep.watched ? "opacity-60" : ""}" data-id="${esc(ep.id)}">
-        <img src="/thumb?id=${esc(ep.id)}" loading="lazy" alt=""
-          class="mr-2.5 h-10 w-[72px] flex-none rounded-lg bg-zinc-800 object-cover"
-          onerror="this.removeAttribute('src')" />
-        <span class="mr-2.5 flex-none ${ep.watched ? "text-emerald-400" : "text-violet-300"}">${ep.watched ? ICONS.check("h-4 w-4") : ICONS.play("h-4 w-4")}</span>
+      <button class="dfoc ep flex min-w-0 flex-1 cursor-pointer items-center overflow-hidden rounded-xl border border-white/10 bg-white/5 pr-2.5 text-left text-[14px] outline-none backdrop-blur transition focus:border-violet-400 focus:bg-violet-500/15 focus:ring-2 focus:ring-violet-500/40 ${ep.watched ? "opacity-60" : ""}" data-id="${esc(ep.id)}">
+        <!-- Episode still fills the left third edge to edge (16:9 via padding: Chrome 83 has no aspect-ratio). -->
+        <div class="relative w-1/3 flex-none bg-zinc-800"><div class="h-0 pb-[56.25%]"></div>
+          <img src="/thumb?id=${esc(ep.id)}" loading="lazy" alt=""
+            class="absolute top-0 left-0 h-full w-full object-cover"
+            onerror="this.removeAttribute('src')" /></div>
+        <span class="mx-2.5 flex-none ${ep.watched ? "text-emerald-400" : "text-violet-300"}">${ep.watched ? ICONS.check("h-4 w-4") : ICONS.play("h-4 w-4")}</span>
         <span class="truncate">${esc(epLabel(ep))}</span>
       </button>
       <button class="dfoc epw ml-1.5 grid h-8 w-8 flex-none cursor-pointer place-items-center rounded-lg border border-white/10 outline-none transition focus:border-emerald-400 focus:ring-2 focus:ring-emerald-500/40 ${ep.watched ? "bg-emerald-500/20 text-emerald-400" : "bg-white/5 text-zinc-500"}"
