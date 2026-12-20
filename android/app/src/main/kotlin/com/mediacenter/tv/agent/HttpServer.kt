@@ -828,11 +828,16 @@ class HttpServer(
     // запускался «без ответа»), и на карточке было глухое «фильм уже начат» — теперь на кнопке
     // видно, с какого места продолжим. Досмотренным считаем с 92% длительности: у релизов в
     // конце титры, и возвращаться к ним никто не станет.
+    internal fun watchedThreshold(type: String, durationMs: Long): Long =
+        if (type == "series") durationMs * 2 / 3 else durationMs * 92 / 100
+
     private fun savePosition(id: String?, pos: Long?, dur: Long?): Response {
         val item = findItem(id) ?: return err("не найдено", Response.Status.NOT_FOUND)
         if (pos == null || pos < 0) return err("нет позиции", Response.Status.BAD_REQUEST)
         val duration = dur ?: item.optLong("duration", 0)
-        val watched = duration > 0 && pos > duration * 92 / 100
+        // Episodes count as watched from 2/3: series end with long credits, previews of the
+        // next episode and recaps, and nobody comes back for them. Movies keep the 92% rule.
+        val watched = duration > 0 && pos >= watchedThreshold(item.optString("type"), duration)
         val fields = mutableMapOf<String, Any>(
             "position" to pos, "started" to true,
             "positionAt" to FieldValue.serverTimestamp())
