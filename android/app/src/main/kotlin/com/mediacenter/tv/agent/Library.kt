@@ -7,6 +7,7 @@ package com.mediacenter.tv.agent
 import android.content.Context
 import java.io.File
 import java.security.MessageDigest
+import kotlinx.coroutines.withTimeoutOrNull
 
 object Library {
     private val TMDB_FIELDS = listOf(
@@ -48,6 +49,8 @@ object Library {
 
     // Not carried over on a move: the file is here now, and recognition may retry on a new name.
     private val MOVE_DROP = setOf("offline", "tmdbTried")
+    private const val WRITE_BATCH = 200
+    private const val WRITE_BATCH_WAIT_MS = 30_000L
 
     private fun scan(dir: File): List<Found> {
         val out = mutableListOf<Found>()
@@ -96,10 +99,21 @@ object Library {
         libCol.get().await().documents.forEach { existing[it.id] = it.data ?: emptyMap() }
         val seen = HashSet<String>()
         var changed = 0
-        // Offline every write would wait for a server that never answers. After the first
-        // unconfirmed one stop waiting: the rest go to the local cache and sync later.
+        // Writes are sent without waiting and confirmed in batches: one server round trip per write
+        // made the first scan after an update (fingerprints for every file) crawl on a slow link.
+        // Offline the confirmations never come; after the first batch times out stop waiting:
+        // the rest go to the local cache and sync later.
         var queued = false
-        suspend fun write(op: Op<Unit>) { if (!queued && !op.settle()) queued = true }
+        val pending = ArrayList<Op<Unit>>()
+        suspend fun flush() {
+            if (pending.isEmpty()) return
+            if (!queued && withTimeoutOrNull(WRITE_BATCH_WAIT_MS) { pending.forEach { it.await() } } == null) {
+                queued = true
+                Log.e("library: server did not confirm ${pending.size} writes — continuing offline")
+            }
+            pending.clear()
+        }
+        suspend fun write(op: Op<Unit>) { pending.add(op); if (pending.size >= WRITE_BATCH) flush() }
 
         // Медиатека может лежать на нескольких носителях сразу (встроенная память + флешки):
         // сканируем все выбранные, тип по-прежнему определяется папкой.
@@ -274,6 +288,7 @@ object Library {
                 changed++
             }
         }
+        flush()
         return changed
     }
 
