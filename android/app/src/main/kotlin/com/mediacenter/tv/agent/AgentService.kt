@@ -75,6 +75,7 @@ class AgentService : Service() {
             wifiLock = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "mediacenter:agent")
                 .apply { setReferenceCounted(false); acquire() }
         }
+        PlaybackGuard.start(this, scope)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -382,6 +383,7 @@ class AgentService : Service() {
             db.collection("devices").document(config.deviceId)
                 .set(mapOf("online" to false, "lastSeen" to FieldValue.serverTimestamp()), SetOptions.merge())
         }
+        PlaybackGuard.stop()
         runCatching { wakeLock?.release() }
         runCatching { wifiLock?.release() }
         scope.cancel()
