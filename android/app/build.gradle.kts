@@ -18,7 +18,7 @@ android {
         applicationId = "com.mediacenter.tv"
         minSdk = 24
         targetSdk = 30
-        versionCode = 125
+        versionCode = 126
         versionName = "4.0"
     }
 
@@ -72,6 +72,7 @@ dependencies {
     implementation("com.google.firebase:firebase-auth:23.0.0")
     implementation("com.google.firebase:firebase-firestore:25.1.0")
     implementation("org.nanohttpd:nanohttpd:2.3.1")
+    testImplementation("junit:junit:4.13.2")
     // BitTorrent for transfers/downloads; native libs per ABI
     implementation("org.libtorrent4j:libtorrent4j-android-arm:2.1.0-35")
     implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-35")

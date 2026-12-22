@@ -198,7 +198,7 @@ class HttpServer(
                 uri == "/api/rt-clearance" -> rtClearance(session)
                 uri == "/api/setup-state" -> json(setup.state(isLocal(session)))
                 uri.startsWith("/api/setup") -> setupApi(session, uri, q)
-                uri == "/api/play" -> play(q["id"], q["via"] == "app", q["from"] == "start")
+                uri == "/api/play" -> play(q["id"], q["via"] == "app", q["fromStart"] == "1")
                 uri == "/api/watched" -> setWatched(q["id"], q["set"] != "0")
                 uri == "/api/trailer" -> trailer(q["id"])
                 uri == "/api/person" -> person(q["name"], q["refresh"] != null)
@@ -409,7 +409,9 @@ class HttpServer(
         db.collection("devices").document(config.deviceId).collection("library")
             .document(item.optString("id"))
             .set(mapOf("started" to true, "startedAt" to FieldValue.serverTimestamp()), SetOptions.merge())
-        onPlay(item, url, config.playerPackage, if (srt.exists()) srt.path else null, fromStart)
+        // With via=app the page starts the player itself through the bridge. A second launch from
+        // here raced with it and wiped the id of what is playing, so the position was never saved.
+        if (!viaApp) onPlay(item, url, config.playerPackage, if (srt.exists()) srt.path else null, fromStart)
         return json(JSONObject()
             .put("ok", true).put("launchBy", "app").put("url", url)
             .put("package", config.playerPackage).put("title", title)
@@ -622,6 +624,25 @@ class HttpServer(
         return r
     }
 
+    // Container duration in ms, 0 when unknown.
+    private fun probeDurationMs(fp: String): Long {
+        if (!inMediaDirs(fp)) return 0
+        val mmr = MediaMetadataRetriever()
+        val byMeta = try {
+            mmr.setDataSource(fp)
+            mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
+        } catch (_: Exception) { 0L } finally { runCatching { mmr.release() } }
+        if (byMeta > 0) return byMeta
+        val ex = MediaExtractor()
+        return try {
+            ex.setDataSource(fp)
+            (0 until ex.trackCount).maxOfOrNull { i ->
+                val fmt = ex.getTrackFormat(i)
+                if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) / 1000 else 0L
+            } ?: 0L
+        } catch (_: Exception) { 0L } finally { ex.release() }
+    }
+
     private fun grabFrame(fp: String): android.graphics.Bitmap? {
         return try {
             val mmr = MediaMetadataRetriever()
@@ -828,24 +849,24 @@ class HttpServer(
     // запускался «без ответа»), и на карточке было глухое «фильм уже начат» — теперь на кнопке
     // видно, с какого места продолжим. Досмотренным считаем с 92% длительности: у релизов в
     // конце титры, и возвращаться к ним никто не станет.
-    internal fun watchedThreshold(type: String, durationMs: Long): Long =
-        if (type == "series") durationMs * 2 / 3 else durationMs * 92 / 100
-
     private fun savePosition(id: String?, pos: Long?, dur: Long?): Response {
         val item = findItem(id) ?: return err("не найдено", Response.Status.NOT_FOUND)
         if (pos == null || pos < 0) return err("нет позиции", Response.Status.BAD_REQUEST)
-        val duration = dur ?: item.optLong("duration", 0)
-        // Episodes count as watched from 2/3: series end with long credits, previews of the
-        // next episode and recaps, and nobody comes back for them. Movies keep the 92% rule.
-        val watched = duration > 0 && pos >= watchedThreshold(item.optString("type"), duration)
+        val duration = resolveDuration(dur, item.optLong("duration", 0)) {
+            probeDurationMs(findRawPath(item.optString("id")))
+        }
+        val watched = isWatched(item.optString("type"), pos, duration)
         val fields = mutableMapOf<String, Any>(
             "position" to pos, "started" to true,
             "positionAt" to FieldValue.serverTimestamp())
         if (duration > 0) fields["duration"] = duration
-        if (watched) { fields["watched"] = true; fields["position"] = 0L }
+        if (watched) {
+            fields["watched"] = true; fields["position"] = 0L
+            fields["watchedAt"] = FieldValue.serverTimestamp()
+        }
         db.collection("devices").document(config.deviceId).collection("library")
             .document(item.optString("id")).set(fields, SetOptions.merge())
-        Log.i("position: ${item.optString("title")} — ${pos / 1000}s${if (watched) " (досмотрено)" else ""}")
+        Log.i("position: ${item.optString("title")} — ${pos / 1000}s of ${duration / 1000}s${if (watched) " (досмотрено)" else ""}")
         return json(JSONObject().put("ok", true).put("watched", watched))
     }
 

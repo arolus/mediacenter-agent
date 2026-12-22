@@ -291,6 +291,8 @@ class AgentService : Service() {
             putExtra("playTitle", item.optString("title"))
             putExtra("playSubtitles", subtitles)
             putExtra("playFromStart", fromStart)
+            putExtra("playItemId", item.optString("id"))
+            putExtra("playPosition", if (fromStart) 0L else item.optLong("position", 0))
         }
         runCatching { startActivity(i) }.onFailure { Log.e("play: ${it.message}") }
     }

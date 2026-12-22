@@ -300,7 +300,7 @@ public class MainActivity extends Activity {
             i.removeExtra("playUrl");
             new AppBridge().playVideo(playUrl, i.getStringExtra("playPkg"),
                 i.getStringExtra("playTitle"), i.getStringExtra("playSubtitles"),
-                null, i.getBooleanExtra("playFromStart", false),
+                i.getStringExtra("playItemId"), i.getBooleanExtra("playFromStart", false),
                 i.getLongExtra("playPosition", 0));
         }
         String open = i.getStringExtra("openUrl");
@@ -509,7 +509,10 @@ public class MainActivity extends Activity {
     private void reportWatchedSoFar() {
         if (playingId == null || playStartedAt == 0) return;
         final String id = playingId;
-        final long pos = playStartPos + (android.os.SystemClock.elapsedRealtime() - playStartedAt);
+        // Real playing time without pauses; the wall clock only where it is not measured.
+        final long played = com.mediacenter.tv.agent.PlaybackGuard.playedMs();
+        final long pos = playStartPos + (played > 0 ? played
+            : android.os.SystemClock.elapsedRealtime() - playStartedAt);
         playingId = null;
         playStartedAt = 0;
         // Меньше половины минуты — человек просто передумал, отметку не трогаем.
@@ -559,6 +562,7 @@ public class MainActivity extends Activity {
             playingId = id;
             playStartPos = fromStart ? 0 : positionMs;
             playStartedAt = android.os.SystemClock.elapsedRealtime();
+            com.mediacenter.tv.agent.PlaybackGuard.beginPlay();
             runOnUiThread(() -> {
                 Intent i = new Intent(Intent.ACTION_VIEW);
                 i.setDataAndType(Uri.parse(url), "video/*");

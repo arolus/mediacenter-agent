@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.PowerManager
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -18,12 +19,25 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 object PlaybackGuard {
-    private const val POLL_MS = 20_000L
+    private const val POLL_MS = 5_000L
     // Safety cap for one hold: re-acquired on the next poll if playback goes on.
     private const val HOLD_MAX_MS = 10 * 60_000L
 
     private var job: Job? = null
     private var lock: PowerManager.WakeLock? = null
+    private var audio: AudioManager? = null
+    private val clock = PlayClock()
+
+    // The app calls these around a player launch (see MainActivity.playVideo).
+    @JvmStatic fun beginPlay() = clock.reset(SystemClock.elapsedRealtime())
+
+    // Time the player really played since beginPlay(), without pauses. 0 = not measured here
+    // (phone node, silent film): the caller falls back to the wall clock.
+    @JvmStatic fun playedMs(): Long {
+        val am = audio ?: return 0
+        clock.tick(SystemClock.elapsedRealtime(), am.isMusicActive)
+        return clock.playedMs()
+    }
 
     fun start(ctx: Context, scope: CoroutineScope) {
         if (job != null) return
@@ -33,9 +47,12 @@ object PlaybackGuard {
         if (!tv) return
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+        audio = am
         job = scope.launch {
             while (isActive) {
-                runCatching { update(pm, am.isMusicActive) }
+                val playing = am.isMusicActive
+                clock.tick(SystemClock.elapsedRealtime(), playing)
+                runCatching { update(pm, playing) }
                 delay(POLL_MS)
             }
         }
